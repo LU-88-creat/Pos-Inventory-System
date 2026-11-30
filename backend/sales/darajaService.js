@@ -5,20 +5,43 @@ const API_URLS = {
   production: "https://api.safaricom.co.ke",
 };
 
-function getDarajaConfig() {
+function getDarajaConfig(purpose = "sales") {
+  const isSubscription = purpose === "subscription";
+
   const environment = process.env.MPESA_ENV || "sandbox";
+
+  const callbackUrl = isSubscription
+    ? process.env.SUBSCRIPTION_MPESA_CALLBACK_URL
+    : process.env.MPESA_CALLBACK_URL;
+
+  const callbackToken = isSubscription
+    ? process.env.SUBSCRIPTION_MPESA_CALLBACK_TOKEN
+    : process.env.MPESA_CALLBACK_TOKEN;
+
+  const callbackUrlName = isSubscription
+    ? "SUBSCRIPTION_MPESA_CALLBACK_URL"
+    : "MPESA_CALLBACK_URL";
+
+  const callbackTokenName = isSubscription
+    ? "SUBSCRIPTION_MPESA_CALLBACK_TOKEN"
+    : "MPESA_CALLBACK_TOKEN";
+
   const config = {
     environment,
     consumerKey: process.env.MPESA_CONSUMER_KEY,
     consumerSecret: process.env.MPESA_CONSUMER_SECRET,
     shortcode: process.env.MPESA_SHORTCODE,
     passkey: process.env.MPESA_PASSKEY,
-    transactionType: process.env.MPESA_TRANSACTION_TYPE || "CustomerPayBillOnline",
-    callbackUrl: process.env.MPESA_CALLBACK_URL,
-    callbackToken: process.env.MPESA_CALLBACK_TOKEN,
-    accountReference: process.env.MPESA_ACCOUNT_REFERENCE || "POS Sale",
-    transactionDescription:
-      process.env.MPESA_TRANSACTION_DESC || "POS sale payment",
+    transactionType:
+      process.env.MPESA_TRANSACTION_TYPE || "CustomerPayBillOnline",
+    callbackUrl,
+    callbackToken,
+    accountReference: isSubscription
+      ? process.env.SUBSCRIPTION_MPESA_ACCOUNT_REFERENCE || "LUXSUB"
+      : process.env.MPESA_ACCOUNT_REFERENCE || "POS Sale",
+    transactionDescription: isSubscription
+      ? process.env.SUBSCRIPTION_MPESA_TRANSACTION_DESC || "Lux subscription"
+      : process.env.MPESA_TRANSACTION_DESC || "POS sale payment",
   };
 
   const missing = [
@@ -26,8 +49,8 @@ function getDarajaConfig() {
     ["MPESA_CONSUMER_SECRET", config.consumerSecret],
     ["MPESA_SHORTCODE", config.shortcode],
     ["MPESA_PASSKEY", config.passkey],
-    ["MPESA_CALLBACK_URL", config.callbackUrl],
-    ["MPESA_CALLBACK_TOKEN", config.callbackToken],
+    [callbackUrlName, config.callbackUrl],
+    [callbackTokenName, config.callbackToken],
   ]
     .filter(([, value]) => !value?.trim())
     .map(([name]) => name);
@@ -37,35 +60,42 @@ function getDarajaConfig() {
   }
 
   if (missing.length > 0) {
-    throw new Error(`M-Pesa configuration is incomplete: ${missing.join(", ")}.`);
+    throw new Error(
+      `M-Pesa configuration is incomplete: ${missing.join(", ")}.`
+    );
   }
 
   if (Buffer.byteLength(config.callbackToken) < 32) {
-    throw new Error("MPESA_CALLBACK_TOKEN must contain at least 32 characters.");
+    throw new Error(`${callbackTokenName} must contain at least 32 characters.`);
   }
 
-  let callbackUrl;
+  let parsedCallbackUrl;
+
   try {
-    callbackUrl = new URL(config.callbackUrl);
+    parsedCallbackUrl = new URL(config.callbackUrl);
   } catch {
-    throw new Error("MPESA_CALLBACK_URL must be a valid public HTTPS URL.");
+    throw new Error(`${callbackUrlName} must be a valid public HTTPS URL.`);
   }
 
-  if (callbackUrl.protocol !== "https:") {
-    throw new Error("MPESA_CALLBACK_URL must use HTTPS.");
+  if (parsedCallbackUrl.protocol !== "https:") {
+    throw new Error(`${callbackUrlName} must use HTTPS.`);
   }
 
-  callbackUrl.searchParams.set("token", config.callbackToken);
+  parsedCallbackUrl.searchParams.set("token", config.callbackToken);
 
   return {
     ...config,
     baseUrl: API_URLS[environment],
-    callbackUrl: callbackUrl.toString(),
+    callbackUrl: parsedCallbackUrl.toString(),
   };
 }
 
 export function validateDarajaConfig() {
   getDarajaConfig();
+}
+
+export function validateSubscriptionDarajaConfig() {
+  getDarajaConfig("subscription");
 }
 
 async function readDarajaResponse(response, stage) {
@@ -221,6 +251,100 @@ export async function initiateStkPush({ phoneNumber, amount, saleId }) {
   };
 }
 
+export async function initiateSubscriptionStkPush({
+  phoneNumber,
+  amount,
+  subscriptionPaymentId,
+}) {
+  const config = getDarajaConfig("subscription");
+
+  let accessToken;
+
+  try {
+    accessToken = await getAccessToken(config);
+  } catch (error) {
+    error.paymentRequestSent = false;
+    throw error;
+  }
+
+  const timestamp = getNairobiTimestamp();
+
+  const password = Buffer.from(
+    `${config.shortcode}${config.passkey}${timestamp}`
+  ).toString("base64");
+
+  let response;
+
+  try {
+    response = await fetch(
+      `${config.baseUrl}/mpesa/stkpush/v1/processrequest`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          BusinessShortCode: config.shortcode,
+          Password: password,
+          Timestamp: timestamp,
+          TransactionType: config.transactionType,
+          Amount: Math.round(Number(amount)),
+          PartyA: phoneNumber,
+          PartyB: config.shortcode,
+          PhoneNumber: phoneNumber,
+          CallBackURL: config.callbackUrl,
+          AccountReference:
+            `${config.accountReference}${subscriptionPaymentId}`.slice(0, 12),
+          TransactionDesc: config.transactionDescription.slice(0, 13),
+        }),
+        signal: AbortSignal.timeout(20000),
+      }
+    );
+  } catch (error) {
+    error.paymentRequestSent = true;
+    error.stage = "Subscription STK Push request";
+    throw error;
+  }
+
+  let payload;
+
+  try {
+    payload = await readDarajaResponse(
+      response,
+      "Subscription STK Push request"
+    );
+  } catch (error) {
+    error.paymentRequestSent = true;
+    error.stage ??= "Subscription STK Push response";
+    throw error;
+  }
+
+  if (
+    payload.ResponseCode !== "0" ||
+    !payload.CheckoutRequestID ||
+    !payload.MerchantRequestID
+  ) {
+    const error = new Error(
+      payload.ResponseDescription ||
+        "Daraja did not accept the subscription STK Push request."
+    );
+
+    error.definitive =
+      payload.ResponseCode !== undefined && payload.ResponseCode !== "0";
+    error.paymentRequestSent = true;
+    error.stage = "Subscription STK Push response";
+
+    throw error;
+  }
+
+  return {
+    merchantRequestId: payload.MerchantRequestID,
+    checkoutRequestId: payload.CheckoutRequestID,
+    customerMessage: payload.CustomerMessage || "Subscription payment request sent.",
+  };
+}
+
 export async function queryStkPushStatus({
   checkoutRequestId,
 }) {
@@ -260,6 +384,22 @@ export function isValidCallbackToken(receivedToken) {
 
   const received = Buffer.from(receivedToken);
   const expected = Buffer.from(expectedToken);
+  return (
+    received.length === expected.length &&
+    timingSafeEqual(received, expected)
+  );
+}
+
+export function isValidSubscriptionCallbackToken(receivedToken) {
+  const expectedToken = process.env.SUBSCRIPTION_MPESA_CALLBACK_TOKEN;
+
+  if (!expectedToken || typeof receivedToken !== "string") {
+    return false;
+  }
+
+  const received = Buffer.from(receivedToken);
+  const expected = Buffer.from(expectedToken);
+
   return (
     received.length === expected.length &&
     timingSafeEqual(received, expected)

@@ -68,21 +68,22 @@ function createAuthenticateToken(requireActiveSubscription = true) {
             "This business account is inactive. Please contact Lux support.",
         });
       }
-      let subscription = null;
+      
+      // Load the business subscription for both authentication modes.
+const subscription = await getBusinessSubscription(
+  decoded.business_id
+);
 
-      // Check subscription access only when required.
-if (requireActiveSubscription) {
-  subscription = await getBusinessSubscription(
-    decoded.business_id
-  );
-
-  if (!subscription || !subscription.has_access) {
-    return res.status(403).json({
-      success: false,
-      message:
-        "Your Lux subscription is inactive or has expired. Please renew your subscription or contact Lux support.",
-    });
-  }
+// Enforce active subscription access for normal business APIs.
+if (
+  requireActiveSubscription &&
+  (!subscription || !subscription.has_access)
+) {
+  return res.status(403).json({
+    success: false,
+    message:
+      "Your Lux subscription is inactive or has expired. Please renew your subscription or contact Lux support.",
+  });
 }
 
       // Confirm that the employee account exists and is active.

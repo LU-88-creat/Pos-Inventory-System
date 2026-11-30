@@ -10,6 +10,7 @@ export async function getBusinessSubscription(businessId) {
        bs.business_id,
        bs.plan_id,
        bs.status,
+       bs.is_permanent,
        bs.billing_cycle,
        bs.start_date,
        bs.trial_ends_at,
@@ -24,25 +25,25 @@ export async function getBusinessSubscription(businessId) {
        bs.scheduled_change_date,
        pending_sp.plan_name AS pending_plan_name,
        CASE
-         WHEN bs.status = 'active'
-           AND (
-             bs.current_period_end IS NULL
-             OR bs.current_period_end >= CURRENT_DATE()
-           )
-           THEN 1
+  -- Permanent active subscriptions, such as the demo account.
+  WHEN bs.status = 'active'
+    AND bs.is_permanent = 1
+    THEN 1
 
-         WHEN bs.status = 'trial'
-           AND bs.trial_ends_at IS NOT NULL
-           AND bs.trial_ends_at >= CURRENT_TIMESTAMP
-           THEN 1
+  -- Ordinary active subscriptions must not be expired.
+  WHEN bs.status = 'active'
+    AND bs.current_period_end IS NOT NULL
+    AND bs.current_period_end >= CURRENT_DATE()
+    THEN 1
 
-         WHEN bs.status = 'past_due'
-           AND bs.grace_period_ends_at IS NOT NULL
-           AND bs.grace_period_ends_at >= CURRENT_TIMESTAMP
-           THEN 1
+  -- Trial subscriptions are accessible only before expiry.
+  WHEN bs.status = 'trial'
+    AND bs.trial_ends_at IS NOT NULL
+    AND bs.trial_ends_at >= CURRENT_TIMESTAMP
+    THEN 1
 
-         ELSE 0
-       END AS has_access,
+  ELSE 0
+END AS has_access,
        COALESCE(
          (
            SELECT JSON_ARRAYAGG(spf.feature_code)
@@ -202,7 +203,9 @@ export async function getBusinessSubscriptionForUpdate(
        bs.plan_id,
        bs.billing_cycle,
        bs.status,
+       bs.is_permanent,
        bs.trial_ends_at,
+       bs.current_period_start,
        bs.current_period_end,
        DATE_FORMAT(
         CASE
@@ -329,6 +332,260 @@ export async function applyScheduledBusinessSubscriptionPlanChange(
        AND scheduled_change_date IS NOT NULL
        AND scheduled_change_date <= CURRENT_DATE()`,
     [subscriptionId]
+  );
+
+  return result.affectedRows;
+}
+
+// Create a pending M-Pesa subscription payment.
+export async function createSubscriptionPayment(
+  {
+    businessId,
+    subscriptionId,
+    planId,
+    billingCycle,
+    amount,
+    currency = "KES",
+    phoneNumber,
+  },
+  connection
+) {
+  const [result] = await connection.execute(
+    `INSERT INTO subscription_payments (
+       business_id,
+       subscription_id,
+       plan_id,
+       billing_cycle,
+       amount,
+       currency,
+       payment_method,
+       phone_number,
+       status
+     )
+     VALUES (?, ?, ?, ?, ?, ?, 'mpesa', ?, 'pending')`,
+    [
+      businessId,
+      subscriptionId,
+      planId,
+      billingCycle,
+      amount,
+      currency,
+      phoneNumber,
+    ]
+  );
+
+  return result.insertId;
+}
+
+
+// Save the Daraja STK request identifiers for a subscription payment.
+export async function updateSubscriptionPaymentStkDetails(
+  paymentId,
+  merchantRequestId,
+  checkoutRequestId,
+  connection
+) {
+  const [result] = await connection.execute(
+    `UPDATE subscription_payments
+     SET
+       merchant_request_id = ?,
+       checkout_request_id = ?,
+       updated_at = CURRENT_TIMESTAMP
+     WHERE id = ?
+       AND status = 'pending'`,
+    [
+      merchantRequestId,
+      checkoutRequestId,
+      paymentId,
+    ]
+  );
+
+  return result.affectedRows;
+}
+
+// Retrieve a subscription payment by its Daraja checkout request ID.
+export async function getSubscriptionPaymentByCheckoutId(
+  checkoutRequestId,
+  connection = db
+) {
+  const [rows] = await connection.execute(
+    `SELECT *
+     FROM subscription_payments
+     WHERE checkout_request_id = ?
+     LIMIT 1`,
+    [checkoutRequestId]
+  );
+
+  return rows[0] || null;
+}
+
+
+// Retrieve and lock a subscription payment during callback processing.
+export async function getSubscriptionPaymentForUpdate(
+  checkoutRequestId,
+  connection
+) {
+  const [rows] = await connection.execute(
+    `SELECT *
+     FROM subscription_payments
+     WHERE checkout_request_id = ?
+     LIMIT 1
+     FOR UPDATE`,
+    [checkoutRequestId]
+  );
+
+  return rows[0] || null;
+}
+
+
+// Mark a subscription payment as failed.
+export async function markSubscriptionPaymentFailed(
+  paymentId,
+  resultCode,
+  resultDescription,
+  connection
+) {
+  const [result] = await connection.execute(
+    `UPDATE subscription_payments
+     SET
+       status = 'failed',
+       result_code = ?,
+       result_description = ?,
+       updated_at = CURRENT_TIMESTAMP
+     WHERE id = ?
+       AND status = 'pending'`,
+    [
+      String(resultCode),
+      resultDescription,
+      paymentId,
+    ]
+  );
+
+  return result.affectedRows;
+}
+
+
+// Mark a verified M-Pesa subscription payment as completed.
+export async function markSubscriptionPaymentCompleted(
+  {
+    paymentId,
+    receiptNumber,
+    resultCode,
+    resultDescription,
+    checkoutRequestId,
+  },
+  connection
+) {
+  const [result] = await connection.execute(
+    `UPDATE subscription_payments
+     SET
+       status = 'completed',
+       result_code = ?,
+       result_description = ?,
+       mpesa_receipt_number = ?,
+       transaction_id = ?,
+       paid_at = CURRENT_TIMESTAMP,
+       confirmed_at = CURRENT_TIMESTAMP,
+       updated_at = CURRENT_TIMESTAMP
+     WHERE id = ?
+       AND status = 'pending'`,
+    [
+      String(resultCode),
+      resultDescription,
+      receiptNumber,
+      checkoutRequestId,
+      paymentId,
+    ]
+  );
+
+  return result.affectedRows;
+}
+
+
+// Activate or renew a subscription after verified payment.
+export async function activateSubscriptionAfterPayment(
+  {
+    businessId,
+    subscriptionId,
+    planId,
+    billingCycle,
+  },
+  connection
+) {
+  const [result] = await connection.execute(
+    `UPDATE business_subscriptions
+     SET
+       plan_id = ?,
+       billing_cycle = ?,
+
+       current_period_start = CASE
+         WHEN status = 'trial'
+           AND trial_ends_at >= CURRENT_TIMESTAMP
+           THEN DATE(trial_ends_at)
+
+         WHEN status = 'active'
+           AND current_period_end IS NOT NULL
+           AND current_period_end >= CURRENT_DATE()
+           THEN DATE_ADD(current_period_end, INTERVAL 1 DAY)
+
+         ELSE CURRENT_DATE()
+       END,
+
+       current_period_end = CASE
+         WHEN status = 'trial'
+           AND trial_ends_at >= CURRENT_TIMESTAMP
+           THEN
+             CASE
+               WHEN ? = 'annual'
+                 THEN DATE_SUB(
+                   DATE_ADD(DATE(trial_ends_at), INTERVAL 1 YEAR),
+                   INTERVAL 1 DAY
+                 )
+               ELSE DATE_SUB(
+                 DATE_ADD(DATE(trial_ends_at), INTERVAL 1 MONTH),
+                 INTERVAL 1 DAY
+               )
+             END
+
+         WHEN status = 'active'
+           AND current_period_end IS NOT NULL
+           AND current_period_end >= CURRENT_DATE()
+           THEN
+             CASE
+               WHEN ? = 'annual'
+                 THEN DATE_ADD(current_period_end, INTERVAL 1 YEAR)
+               ELSE DATE_ADD(current_period_end, INTERVAL 1 MONTH)
+             END
+
+         ELSE
+           CASE
+             WHEN ? = 'annual'
+               THEN DATE_SUB(
+                 DATE_ADD(CURRENT_DATE(), INTERVAL 1 YEAR),
+                 INTERVAL 1 DAY
+               )
+             ELSE DATE_SUB(
+               DATE_ADD(CURRENT_DATE(), INTERVAL 1 MONTH),
+               INTERVAL 1 DAY
+             )
+           END
+       END,
+
+       status = 'active',
+       grace_period_ends_at = NULL,
+       updated_at = CURRENT_TIMESTAMP
+
+     WHERE id = ?
+       AND business_id = ?
+       AND is_permanent = 0`,
+    [
+      planId,
+      billingCycle,
+      billingCycle,
+      billingCycle,
+      subscriptionId,
+      businessId,
+    ]
   );
 
   return result.affectedRows;

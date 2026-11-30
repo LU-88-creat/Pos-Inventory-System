@@ -5,6 +5,8 @@ import {
   selectPlan,
   getCurrentSubscription,
   changeSubscriptionPlan,
+  initiateSubscriptionPayment,
+  handleSubscriptionMpesaCallback,
 } from "./subscriptionController.js";
 
 import {
@@ -17,6 +19,14 @@ import {
 } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
+
+// Public Daraja callback endpoint.
+// Authentication is handled inside the callback controller.
+router.post(
+  "/mpesa/callback",
+  express.json(),
+  handleSubscriptionMpesaCallback
+);
 
 // Public endpoint: retrieve available subscription plans.
 router.get("/plans", getPlans);
@@ -43,6 +53,14 @@ router.post(
   authenticateSubscriptionToken,
   authorizeRoles("administrator"),
   changeSubscriptionPlan
+);
+
+// Administrator endpoint: initiate an M-Pesa subscription payment.
+router.post(
+  "/mpesa/stk-push",
+  authenticateSubscriptionToken,
+  authorizeRoles("administrator"),
+  initiateSubscriptionPayment
 );
 
 export default router;

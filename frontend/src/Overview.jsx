@@ -59,9 +59,24 @@ export default function Overview({ user }) {
     try {
       const role = user?.role;
 
-      const canViewSales = ["administrator", "cashier"].includes(role);
-      const canViewPurchases = ["administrator", "storekeeper"].includes(role);
+      const enabledFeatures = user?.subscription?.enabled_features || [];
+
+      const canViewSales =
+        ["administrator", "cashier"].includes(role) &&
+        enabledFeatures.includes("sales");
+
+      const canViewPurchases =
+        ["administrator", "storekeeper"].includes(role) &&
+        enabledFeatures.includes("purchases");
+
       const canViewProfit = role === "administrator";
+
+      console.log("Overview subscription check:", {
+        role,
+        planCode: user?.subscription?.plan_code,
+        enabledFeatures,
+        canViewPurchases,
+      });
 
       const [
         salesResponse,

@@ -5,6 +5,7 @@ import {
   getBusinessSubscriptionForUpdate,
   getActiveSubscriptionPlanById,
   countActiveBusinessEmployees,
+  getSubscriptionPlanLevel,
   applyScheduledBusinessSubscriptionPlanChange,
 } from "../models/subscriptionModel.js";
 
@@ -84,6 +85,21 @@ export async function processScheduledSubscriptionChanges() {
 
           continue;
         }
+
+        const currentLevel = getSubscriptionPlanLevel(subscription.plan_code);
+const targetLevel = getSubscriptionPlanLevel(targetPlan.plan_code);
+
+if (
+  currentLevel === null ||
+  targetLevel === null ||
+  targetLevel > currentLevel
+) {
+  await connection.rollback();
+  console.warn(
+    `Scheduled subscription upgrade rejected for business ${item.business_id}: payment confirmation is required.`
+  );
+  continue;
+}
 
         // Recheck the employee limit before applying the change.
         const employeeCount = await countActiveBusinessEmployees(
