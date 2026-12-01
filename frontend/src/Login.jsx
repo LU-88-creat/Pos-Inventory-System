@@ -5,7 +5,7 @@ import { Eye, EyeOff, Mail, UserRound, LockKeyhole } from "lucide-react";
 
 const API = `${import.meta.env.VITE_API_URL}/auth`;
 
-function Login({ onLogin, onShowSignUp }) {
+function Login({ onLogin, onShowSignUp, onShowPlatformAdmin }) {
   const [form, setForm] = useState({
     business_email: "",
     username: "",
@@ -534,6 +534,17 @@ function Login({ onLogin, onShowSignUp }) {
                   className="font-bold text-green-700 transition hover:text-green-900"
                 >
                   Create an account
+                </button>
+              </p>
+
+              <p className="mt-3 text-sm text-slate-500">
+                Platform administrator?{" "}
+                <button
+                  type="button"
+                  onClick={onShowPlatformAdmin}
+                  className="font-bold text-green-700 transition hover:text-green-900"
+                >
+                  Admin Login
                 </button>
               </p>
             </div>

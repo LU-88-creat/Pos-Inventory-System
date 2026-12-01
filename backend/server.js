@@ -19,6 +19,8 @@ import {
   processScheduledSubscriptionChanges,
 } from "./subscriptions/subscriptionScheduler.js";
 
+import platformAdminRoutes from "./platformAdmin/platformAdminRoutes.js";
+
 
 const app = express();
 
@@ -50,6 +52,7 @@ app.use(
 );
 app.use(express.json());
 app.use("/api/auth", authRoutes);
+app.use("/api/platform-admin", platformAdminRoutes);
 app.use("/api/subscriptions", subscriptionRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/customers", customerRoutes);
