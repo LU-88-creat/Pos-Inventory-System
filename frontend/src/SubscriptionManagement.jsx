@@ -26,6 +26,8 @@ export default function SubscriptionManagement() {
   const [changingPlan, setChangingPlan] = useState(false);
   const [changeMessage, setChangeMessage] = useState("");
   const [changeError, setChangeError] = useState("");
+  const [phoneNumber, setPhoneNumber] = useState("");
+  
 
   const loadSubscription = useCallback(async () => {
     try {
@@ -87,33 +89,67 @@ export default function SubscriptionManagement() {
     void loadPlans();
   }, [loadSubscription, loadPlans]);
 
-  async function handlePlanChange(planId) {
-    const selectedPlan = plans.find(
-      (plan) => Number(plan.id) === Number(planId)
-    );
 
-    const confirmed = window.confirm(
-      `Are you sure you want to select the ${selectedPlan?.plan_name || "selected"} plan using ${billingCycle} billing?\n\nHigher-tier upgrades take effect immediately. Downgrades and billing-cycle changes are scheduled for the next subscription boundary.`
-    );
+async function handlePlanChange(planId) {
+  const selectedPlan = plans.find(
+    (plan) => Number(plan.id) === Number(planId)
+  );
 
-    if (!confirmed) return;
+  if (!selectedPlan) {
+    setChangeError("Selected subscription plan was not found.");
+    return;
+  }
 
-    try {
+  const planLevels = {
+    STARTER: 1,
+    BUSINESS: 2,
+    ENTERPRISE: 3,
+  };
+
+  const currentPlanLevel =
+    planLevels[subscription?.plan_code] || 0;
+
+  const selectedPlanLevel =
+    planLevels[selectedPlan.plan_code] || 0;
+
+  const isUpgrade = selectedPlanLevel > currentPlanLevel;
+
+  if (isUpgrade && !phoneNumber.trim()) {
+    setChangeError("Please enter the M-Pesa phone number.");
+    return;
+  }
+
+  const confirmed = window.confirm(
+    isUpgrade
+      ? `You are upgrading to ${selectedPlan.plan_name} (${billingCycle}). An M-Pesa payment prompt will be sent to ${phoneNumber}. Continue?`
+      : `Are you sure you want to select the ${selectedPlan.plan_name} plan using ${billingCycle} billing? Downgrades and billing-cycle changes are scheduled for the next subscription boundary.`
+  );
+
+  if (!confirmed) return;
+
+  try {
     setChangingPlan(true);
     setChangeMessage("");
     setChangeError("");
 
+    const endpoint = isUpgrade
+      ? "/subscriptions/mpesa/stk-push"
+      : "/subscriptions/change-plan";
+
+    const requestBody = {
+      plan_id: Number(planId),
+      billing_cycle: billingCycle,
+      ...(isUpgrade ? { phone_number: phoneNumber.trim() } : {}),
+    };
+
     const response = await apiFetch(
-      `${import.meta.env.VITE_API_URL}/subscriptions/change-plan`,
+      `${import.meta.env.VITE_API_URL}${endpoint}`,
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          plan_id: Number(planId),
-          billing_cycle: billingCycle,
-        }),
+        body: JSON.stringify(requestBody),
       }
     );
 
@@ -121,21 +157,28 @@ export default function SubscriptionManagement() {
 
     if (!response.ok || !result.success) {
       throw new Error(
-        result.message || "Unable to change subscription plan."
+        result.message || "Unable to process subscription request."
       );
     }
 
-    setChangeMessage(result.message);
-
-    await loadSubscription();
+    if (isUpgrade) {
+      setChangeMessage(
+        result.message ||
+          "M-Pesa payment prompt accepted. Complete the payment on your phone. Your upgrade will only activate after payment confirmation."
+      );
+    } else {
+      setChangeMessage(result.message);
+      await loadSubscription();
+    }
   } catch (err) {
     setChangeError(
-      err.message || "Unable to change subscription plan."
+      err.message || "Unable to process subscription request."
     );
   } finally {
     setChangingPlan(false);
   }
 }
+
 
   function formatDate(value) {
     if (!value) return "Not available";
@@ -458,6 +501,31 @@ export default function SubscriptionManagement() {
               <option value="annual">Annual</option>
             </select>
           </div>
+        </div>
+
+        <div className="mt-4">
+          <label
+            htmlFor="mpesaPhoneNumber"
+            className="mb-2 block text-sm font-medium text-gray-700"
+          >
+            M-Pesa Phone Number
+          </label>
+
+          <input
+            id="mpesaPhoneNumber"
+            type="tel"
+            value={phoneNumber}
+            onChange={(e) => {
+              setPhoneNumber(e.target.value);
+              setChangeError("");
+            }}
+            placeholder="e.g. 0712345678"
+            className="w-full rounded-lg border border-gray-300 px-4 py-3 focus:border-green-600 focus:outline-none"
+          />
+
+          <p className="mt-1 text-xs text-gray-500">
+            Enter the Safaricom number that should receive the payment prompt.
+          </p>
         </div>
 
         {changeMessage && (
