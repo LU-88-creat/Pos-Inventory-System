@@ -674,6 +674,13 @@ export async function handleSubscriptionMpesaCallback(req, res) {
   let connection;
 
   try {
+
+    console.info("Subscription M-Pesa callback received:", {
+  timestamp: new Date().toISOString(),
+  hasToken: typeof req.query.token === "string",
+  hasBody: Boolean(req.body),
+  hasStkCallback: Boolean(req.body?.Body?.stkCallback),
+});
     // Authenticate the callback using the separate subscription token.
     if (!isValidSubscriptionCallbackToken(req.query.token)) {
       return res.status(401).json({
