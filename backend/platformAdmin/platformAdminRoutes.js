@@ -7,7 +7,23 @@ import {
   getPlatformDashboardOverview,
   getPlatformBusinessesList,
   getPlatformBusinessDetailsView,
+  getPlatformSubscriptionStatsView,
+  getPlatformSubscriptionsView,
+  getPlatformSubscriptionPlansView,
+  getPlatformUsersView,
+  getPlatformSupportTicketsView,
+  getPlatformSupportTicketDetailsView,
+  createPlatformAdminTicketReplyView,
+  updatePlatformSupportTicketStatusView,
+  getAvailablePlatformAdminsView,
+  assignPlatformSupportTicketView,
+  updatePlatformBusinessStatusView,
+  updatePlatformSubscriptionPlanView,
 } from "./platformAdminController.js";
+
+import {
+  getPlatformAuditLogsView,
+} from "./platformAuditLogsController.js";
 
 import {
   authenticatePlatformAdmin,
@@ -40,6 +56,97 @@ router.get(
   "/businesses/:businessId",
   authenticatePlatformAdmin,
   getPlatformBusinessDetailsView
+);
+
+
+// Activate or deactivate a business.
+router.patch(
+  "/businesses/:businessId/status",
+  authenticatePlatformAdmin,
+  updatePlatformBusinessStatusView
+);
+
+
+// Platform subscription management routes.
+router.get(
+  "/subscriptions/stats",
+  authenticatePlatformAdmin,
+  getPlatformSubscriptionStatsView
+);
+
+router.get(
+  "/subscriptions",
+  authenticatePlatformAdmin,
+  getPlatformSubscriptionsView
+);
+
+router.get(
+  "/subscription-plans",
+  authenticatePlatformAdmin,
+  getPlatformSubscriptionPlansView
+);
+
+
+// Immediately change a business subscription plan.
+router.patch(
+  "/businesses/:businessId/subscription-plan",
+  authenticatePlatformAdmin,
+  updatePlatformSubscriptionPlanView
+);
+
+
+router.get(
+  "/users",
+  authenticatePlatformAdmin,
+  getPlatformUsersView
+);
+
+router.get(
+  "/support-tickets",
+  authenticatePlatformAdmin,
+  getPlatformSupportTicketsView
+);
+
+// View one support ticket and its conversation.
+router.get(
+  "/support-tickets/:ticketId",
+  authenticatePlatformAdmin,
+  getPlatformSupportTicketDetailsView
+);
+
+// Send a platform administrator reply.
+router.post(
+  "/support-tickets/:ticketId/replies",
+  authenticatePlatformAdmin,
+  createPlatformAdminTicketReplyView
+);
+
+// Update support ticket status.
+router.patch(
+  "/support-tickets/:ticketId/status",
+  authenticatePlatformAdmin,
+  updatePlatformSupportTicketStatusView
+);
+
+// Retrieve active platform administrators.
+router.get(
+  "/support-ticket-admins",
+  authenticatePlatformAdmin,
+  getAvailablePlatformAdminsView
+);
+
+// Assign a support ticket to an administrator.
+router.patch(
+  "/support-tickets/:ticketId/assign",
+  authenticatePlatformAdmin,
+  assignPlatformSupportTicketView
+);
+
+// Platform audit logs.
+router.get(
+  "/audit-logs",
+  authenticatePlatformAdmin,
+  getPlatformAuditLogsView
 );
 
 export default router;

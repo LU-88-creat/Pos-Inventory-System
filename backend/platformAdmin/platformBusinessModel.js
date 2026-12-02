@@ -86,3 +86,16 @@ export async function getPlatformBusinesses({
     },
   };
 }
+
+
+// Retrieve the current business status and update it.
+export async function updatePlatformBusinessStatus(businessId, isActive) {
+  const [result] = await db.execute(
+    `UPDATE businesses
+     SET is_active = ?, updated_at = CURRENT_TIMESTAMP
+     WHERE id = ?`,
+    [isActive ? 1 : 0, businessId]
+  );
+
+  return result.affectedRows > 0;
+}
